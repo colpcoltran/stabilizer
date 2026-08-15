@@ -147,15 +147,20 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; }
 
   <section id="teorie">
     <p>Osu s úhlem <b>θ</b> a úhlovou rychlostí <b>ω</b> stabilizuje na nulu <b>PD regulátor</b>.
-    Každý snímek (tick, Δt&nbsp;=&nbsp;1/60&nbsp;s) se hodnoty přepočtou takto:</p>
-<pre>α = −Kp·θ − Kd·ω      řídicí úhlové zrychlení
+    Motor ale reaguje se zpožděním — povel vykoná až o <b>X&nbsp;ticků</b> později. Každý snímek
+    (tick, Δt&nbsp;=&nbsp;1/60&nbsp;s) se hodnoty přepočtou takto:</p>
+<pre>c = −Kp·θ − Kd·ω      povel regulátoru (z aktuálního stavu)
+α = c[t − X]          motor vykoná povel o X ticků starší
 ω ← ω + α·Δt          nejdřív rychlost (semi-implicitní Euler)
 θ ← θ + ω·Δt          pak úhel — už s novou rychlostí</pre>
-    <p><b>Kp</b> („pružina“) určuje, jak silně je úhel tažen zpět k nule. <b>Kd</b> („tlumič“) brzdí
-    otáčení, aby osa nekmitala. Volba <b>Kd&nbsp;=&nbsp;2·√Kp</b> (kritické tlumení) vrátí osu k nule
-    nejrychleji bez překmitu.</p>
-    <p class="note">Stabilita diskrétní simulace vyžaduje Kp&nbsp;&gt;&nbsp;0, Kd·Δt&nbsp;&lt;&nbsp;2
-    a Kp·Δt²&nbsp;+&nbsp;2·Kd·Δt&nbsp;&lt;&nbsp;4 — při 60&nbsp;FPS a kritickém tlumení tedy zhruba Kp&nbsp;&lt;&nbsp;2470.</p>
+    <p>Prvních X ticků žádný povel ještě nedorazil a motor stojí (α&nbsp;=&nbsp;0).
+    <b>Kp</b> („pružina“) určuje, jak silně je úhel tažen zpět k nule. <b>Kd</b> („tlumič“) brzdí
+    otáčení, aby osa nekmitala. Bez zpoždění je optimum <b>Kd&nbsp;=&nbsp;2·√Kp</b> (kritické
+    tlumení) — nejrychlejší návrat bez překmitu.</p>
+    <p class="note">Zpoždění stabilitu prudce zhoršuje: regulátor reaguje na starý stav, takže
+    příliš vysoké zisky se rozkmitají. Při kritickém tlumení je hranice bez zpoždění zhruba
+    Kp&nbsp;&lt;&nbsp;2470, při X&nbsp;=&nbsp;8 už jen Kp&nbsp;≈&nbsp;21. Aplikace stabilitu
+    zvolených hodnot ověřuje zkušebním během a upozorní.</p>
   </section>
 
   <form id="controls" autocomplete="off" novalidate>
@@ -169,19 +174,23 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; }
     </div>
     <div class="field">
       <label for="kp">Kp (tuhost)</label>
-      <input type="number" id="kp" value="60" step="any">
+      <input type="number" id="kp" value="10" step="any">
     </div>
     <div class="field">
       <label for="kd">Kd (tlumení)</label>
-      <input type="number" id="kd" value="15.49" step="any">
+      <input type="number" id="kd" value="6.32" step="any">
     </div>
     <div class="field field-check">
       <input type="checkbox" id="critical" checked>
       <label for="critical">Kritické tlumení (Kd&nbsp;=&nbsp;2·√Kp)</label>
     </div>
     <div class="field">
+      <label for="delay">Zpoždění motoru [ticky]</label>
+      <input type="number" id="delay" value="8" min="0" max="120" step="1">
+    </div>
+    <div class="field">
       <label for="ticks">Počet ticků</label>
-      <input type="number" id="ticks" value="120" min="1" max="2000" step="1">
+      <input type="number" id="ticks" value="240" min="1" max="2000" step="1">
     </div>
     <button type="submit" id="run">Spustit simulaci</button>
   </form>
@@ -232,20 +241,41 @@ function criticalKd(kp) {
   return kp > 0 ? 2 * Math.sqrt(kp) : 0;
 }
 
-/* Juryho podmínky stability pro dvojici diskrétních rovnic se semi-implicitním Eulerem */
+/* Juryho podmínky stability pro dvojici diskrétních rovnic se semi-implicitním Eulerem (platí jen pro delay = 0) */
 function gainsStable(kp, kd, dt = DT) {
   return kp > 0 && kd * dt < 2 && kp * dt * dt + 2 * kd * dt < 4;
 }
 
-function simulate({ theta0, omega0, kp, kd, ticks, dt = DT }) {
+/* Se zpožděním nemá stabilita uzavřený tvar — soustava je lineární, takže stačí
+   zkušební běh a porovnání obálky |θ| na začátku a na konci */
+function probeStable(kp, kd, delay, dt = DT) {
+  if (delay === 0) return gainsStable(kp, kd, dt);
+  if (!(kp > 0)) return false;
+  const n = 900;
+  const win = 300;
+  const r = simulate({ theta0: 1, omega0: 0, kp, kd, ticks: n, dt, delay });
+  if (r.diverged) return false;
+  const peak = (from, to) => {
+    let m = 0;
+    for (let i = from; i < to; i++) m = Math.max(m, Math.abs(r.theta[i]));
+    return m;
+  };
+  return peak(r.theta.length - win, r.theta.length) < peak(0, win) * 0.99;
+}
+
+function simulate({ theta0, omega0, kp, kd, ticks, dt = DT, delay = 0 }) {
   const theta = [theta0];
   const omega = [omega0];
+  /* fronta povelů: motor vykoná povel až o `delay` ticků později, do té doby α = 0 */
+  const queue = [];
+  let head = 0;
   let th = theta0;
   let om = omega0;
   let diverged = false;
   let divergedAtTick = null;
   for (let i = 1; i <= ticks; i++) {
-    const alpha = -kp * th - kd * om;
+    queue.push(-kp * th - kd * om);
+    const alpha = queue.length - head > delay ? queue[head++] : 0;
     om += alpha * dt;
     th += om * dt;
     /* divergující hodnoty se do výsledku nepřidávají, jinak by zničily měřítko grafu */
@@ -297,6 +327,7 @@ function computeMetrics(theta, theta0, dt = DT) {
     kp: document.getElementById('kp'),
     kd: document.getElementById('kd'),
     critical: document.getElementById('critical'),
+    delay: document.getElementById('delay'),
     ticks: document.getElementById('ticks'),
     warning: document.getElementById('warning'),
     tileSettle: document.getElementById('tile-settle'),
@@ -308,7 +339,7 @@ function computeMetrics(theta, theta0, dt = DT) {
     tableBody: document.getElementById('table-body'),
   };
 
-  const DEFAULTS = { theta0: 45, omega0: 0, kp: 60, kd: 0, ticks: 120 };
+  const DEFAULTS = { theta0: 45, omega0: 0, kp: 10, kd: 0, delay: 8, ticks: 240 };
   const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
   const M = { left: 64, right: 20 };
 
@@ -360,10 +391,13 @@ function computeMetrics(theta, theta0, dt = DT) {
     const omega0 = numOr(el.omega0, DEFAULTS.omega0);
     const kp = numOr(el.kp, DEFAULTS.kp);
     const kd = numOr(el.kd, DEFAULTS.kd);
+    let delay = Math.round(numOr(el.delay, DEFAULTS.delay));
+    delay = Math.min(120, Math.max(0, delay));
+    if (el.delay.value !== String(delay)) el.delay.value = String(delay);
     let ticks = Math.round(numOr(el.ticks, DEFAULTS.ticks));
     ticks = Math.min(2000, Math.max(1, ticks));
     if (el.ticks.value !== String(ticks)) el.ticks.value = String(ticks);
-    return { theta0, omega0, kp, kd, ticks };
+    return { theta0, omega0, kp, kd, delay, ticks };
   }
 
   function syncCritical() {
@@ -592,14 +626,18 @@ function computeMetrics(theta, theta0, dt = DT) {
     const p = readInputs();
     const kd = el.critical.checked ? criticalKd(p.kp) : p.kd;
     const msgs = [];
-    if (!gainsStable(p.kp, kd)) {
-      msgs.push('Zvolené hodnoty porušují podmínku stability diskrétní simulace '
-        + '(Kp > 0, Kd·Δt < 2, Kp·Δt² + 2·Kd·Δt < 4) — simulace pravděpodobně diverguje.');
+    if (!probeStable(p.kp, kd, p.delay)) {
+      msgs.push(p.delay > 0
+        ? 'Zvolené hodnoty jsou při zpoždění motoru X = ' + p.delay + ' nestabilní — regulátor '
+          + 'reaguje na starý stav a kmity rostou. Snižte Kp/Kd nebo zpoždění.'
+        : 'Zvolené hodnoty porušují podmínku stability diskrétní simulace '
+          + '(Kp > 0, Kd·Δt < 2, Kp·Δt² + 2·Kd·Δt < 4) — simulace pravděpodobně diverguje.');
     }
-    const res = simulate({ theta0: p.theta0, omega0: p.omega0, kp: p.kp, kd, ticks: p.ticks });
+    const res = simulate({ theta0: p.theta0, omega0: p.omega0, kp: p.kp, kd, delay: p.delay, ticks: p.ticks });
     if (res.diverged) {
       msgs.push('Simulace divergovala v ticku ' + res.divergedAtTick
-        + ' (hodnoty přesáhly 10⁶) — graf ukazuje průběh do tohoto okamžiku. Snižte Kp nebo Kd.');
+        + ' (hodnoty přesáhly 10⁶) — graf ukazuje průběh do tohoto okamžiku.'
+        + (msgs.length ? '' : ' Snižte Kp nebo Kd.'));
     }
     showWarning(msgs);
     lastResult = res;
