@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stabilizátor letové osy</title>
+<style>
+* { box-sizing: border-box; }
+:root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface: #fcfcfb;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --series-theta: #2a78d6;
+  --series-omega: #eb6834;
+  --warn-accent: #fab219;
+  --warn-bg: rgba(250, 178, 25, 0.14);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface: #1a1a19;
+    --ink: #ffffff;
+    --ink-2: #c3c2b7;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10);
+    --series-theta: #3987e5;
+    --series-omega: #d95926;
+    --warn-bg: rgba(250, 178, 25, 0.10);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface: #1a1a19;
+  --ink: #ffffff;
+  --ink-2: #c3c2b7;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
+  --series-theta: #3987e5;
+  --series-omega: #d95926;
+  --warn-bg: rgba(250, 178, 25, 0.10);
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+}
+main { max-width: 880px; margin: 0 auto; padding: 28px 20px 40px; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+#teorie p { margin: 10px 0; }
+#teorie pre {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  font: 13.5px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-x: auto;
+}
+.note { color: var(--ink-2); font-size: 13.5px; }
+#controls { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin: 18px 0 14px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 12.5px; color: var(--ink-2); }
+.field input[type="number"] {
+  width: 120px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+input[type="number"]:disabled { opacity: 0.55; }
+.field-check { flex-direction: row; align-items: center; gap: 7px; padding-bottom: 8px; }
+.field-check label { font-size: 13.5px; color: var(--ink); }
+#run {
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  background: var(--ink);
+  color: var(--page);
+  font: inherit;
+  font-weight: 600;
+}
+#run:hover { opacity: 0.88; }
+#warning {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  background: var(--warn-bg);
+  border-left: 4px solid var(--warn-accent);
+}
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 0 0 14px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.tile-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.tile-value { font-size: 20px; }
+#chart-wrap {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 10px 8px;
+}
+#chart { display: block; width: 100%; height: 460px; cursor: crosshair; }
+#tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  min-width: 140px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+.tt-head { color: var(--ink-2); margin-bottom: 5px; }
+.tt-row { display: flex; align-items: center; gap: 6px; }
+.tt-row b { margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+.swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
+details { margin: 16px 0; }
+summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+.table-scroll { max-height: 320px; overflow: auto; margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; }
+#data-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+#data-table th, #data-table td { padding: 5px 12px; text-align: right; border-bottom: 1px solid var(--grid); }
+#data-table th { position: sticky; top: 0; background: var(--surface); color: var(--muted); font-weight: 600; }
+#data-table tr:last-child td { border-bottom: 0; }
+footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Stabilizace letové osy (PD regulátor)</h1>
+
+  <section id="teorie">
+    <p>Osu s úhlem <b>θ</b> a úhlovou rychlostí <b>ω</b> stabilizuje na nulu <b>PD regulátor</b>.
+    Každý snímek (tick, Δt&nbsp;=&nbsp;1/60&nbsp;s) se hodnoty přepočtou takto:</p>
+<pre>α = −Kp·θ − Kd·ω      řídicí úhlové zrychlení
+ω ← ω + α·Δt          nejdřív rychlost (semi-implicitní Euler)
+θ ← θ + ω·Δt          pak úhel — už s novou rychlostí</pre>
+    <p><b>Kp</b> („pružina“) určuje, jak silně je úhel tažen zpět k nule. <b>Kd</b> („tlumič“) brzdí
+    otáčení, aby osa nekmitala. Volba <b>Kd&nbsp;=&nbsp;2·√Kp</b> (kritické tlumení) vrátí osu k nule
+    nejrychleji bez překmitu.</p>
+    <p class="note">Stabilita diskrétní simulace vyžaduje Kp&nbsp;&gt;&nbsp;0, Kd·Δt&nbsp;&lt;&nbsp;2
+    a Kp·Δt²&nbsp;+&nbsp;2·Kd·Δt&nbsp;&lt;&nbsp;4 — při 60&nbsp;FPS a kritickém tlumení tedy zhruba Kp&nbsp;&lt;&nbsp;2470.</p>
+  </section>
+
+  <form id="controls" autocomplete="off" novalidate>
+    <div class="field">
+      <label for="theta0">Počáteční úhel θ₀ [°]</label>
+      <input type="number" id="theta0" value="45" step="any">
+    </div>
+    <div class="field">
+      <label for="omega0">Počáteční rychlost ω₀ [°/s]</label>
+      <input type="number" id="omega0" value="0" step="any">
+    </div>
+    <div class="field">
+      <label for="kp">Kp (tuhost)</label>
+      <input type="number" id="kp" value="60" step="any">
+    </div>
+    <div class="field">
+      <label for="kd">Kd (tlumení)</label>
+      <input type="number" id="kd" value="15.49" step="any">
+    </div>
+    <div class="field field-check">
+      <input type="checkbox" id="critical" checked>
+      <label for="critical">Kritické tlumení (Kd&nbsp;=&nbsp;2·√Kp)</label>
+    </div>
+    <div class="field">
+      <label for="ticks">Počet ticků</label>
+      <input type="number" id="ticks" value="120" min="1" max="2000" step="1">
+    </div>
+    <button type="submit" id="run">Spustit simulaci</button>
+  </form>
+
+  <p id="warning" role="alert" hidden></p>
+
+  <div class="tiles" aria-live="polite">
+    <div class="tile">
+      <div class="tile-label">Doba ustálení (|θ| ≤ 1 %)</div>
+      <div class="tile-value" id="tile-settle">—</div>
+    </div>
+    <div class="tile">
+      <div class="tile-label">Překmit</div>
+      <div class="tile-value" id="tile-overshoot">—</div>
+    </div>
+    <div class="tile">
+      <div class="tile-label">Úhel θ na konci</div>
+      <div class="tile-value" id="tile-final">—</div>
+    </div>
+  </div>
+
+  <div id="chart-wrap">
+    <canvas id="chart" role="img" aria-label="Graf průběhu úhlu θ a úhlové rychlosti ω po ticích. Číselné hodnoty jsou v tabulce níže."></canvas>
+    <div id="tooltip" hidden></div>
+  </div>
+
+  <details>
+    <summary>Tabulka hodnot</summary>
+    <div class="table-scroll">
+      <table id="data-table">
+        <thead>
+          <tr><th>Tick</th><th>Čas [s]</th><th>θ [°]</th><th>ω [°/s]</th></tr>
+        </thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <footer>Δt = 1/60 s · semi-implicitní Euler · jeden soubor bez závislostí</footer>
+</main>
+
+<script id="core">
+'use strict';
+const DT = 1 / 60;
+const DIVERGE_LIMIT = 1e6;
+
+function criticalKd(kp) {
+  return kp > 0 ? 2 * Math.sqrt(kp) : 0;
+}
+
+/* Juryho podmínky stability pro dvojici diskrétních rovnic se semi-implicitním Eulerem */
+function gainsStable(kp, kd, dt = DT) {
+  return kp > 0 && kd * dt < 2 && kp * dt * dt + 2 * kd * dt < 4;
+}
+
+function simulate({ theta0, omega0, kp, kd, ticks, dt = DT }) {
+  const theta = [theta0];
+  const omega = [omega0];
+  let th = theta0;
+  let om = omega0;
+  let diverged = false;
+  let divergedAtTick = null;
+  for (let i = 1; i <= ticks; i++) {
+    const alpha = -kp * th - kd * om;
+    om += alpha * dt;
+    th += om * dt;
+    /* divergující hodnoty se do výsledku nepřidávají, jinak by zničily měřítko grafu */
+    if (!Number.isFinite(th) || !Number.isFinite(om)
+        || Math.abs(th) > DIVERGE_LIMIT || Math.abs(om) > DIVERGE_LIMIT) {
+      diverged = true;
+      divergedAtTick = i;
+      break;
+    }
+    theta.push(th);
+    omega.push(om);
+  }
+  return { theta, omega, diverged, divergedAtTick };
+}
+
+function computeMetrics(theta, theta0, dt = DT) {
+  let maxAbs = 0;
+  for (const v of theta) maxAbs = Math.max(maxAbs, Math.abs(v));
+  const tol = 0.01 * Math.max(Math.abs(theta0), maxAbs);
+  /* ustálení = poslední porušení tolerance + 1, tedy od kdy už |θ| pod tolerancí zůstává */
+  let settleTick = 0;
+  for (let i = theta.length - 1; i >= 0; i--) {
+    if (Math.abs(theta[i]) > tol) { settleTick = i + 1; break; }
+  }
+  if (settleTick >= theta.length) settleTick = null;
+  let overshootPct = null;
+  if (theta0 !== 0) {
+    const s = Math.sign(theta0);
+    let worst = 0;
+    for (const v of theta) worst = Math.max(worst, -s * v);
+    overshootPct = 100 * worst / Math.abs(theta0);
+  }
+  return {
+    settleTick,
+    settleSeconds: settleTick === null ? null : settleTick * dt,
+    overshootPct,
+    finalTheta: theta[theta.length - 1],
+  };
+}
+</script>
+
+<script>
+'use strict';
+(() => {
+  const el = {
+    form: document.getElementById('controls'),
+    theta0: document.getElementById('theta0'),
+    omega0: document.getElementById('omega0'),
+    kp: document.getElementById('kp'),
+    kd: document.getElementById('kd'),
+    critical: document.getElementById('critical'),
+    ticks: document.getElementById('ticks'),
+    warning: document.getElementById('warning'),
+    tileSettle: document.getElementById('tile-settle'),
+    tileOvershoot: document.getElementById('tile-overshoot'),
+    tileFinal: document.getElementById('tile-final'),
+    chartWrap: document.getElementById('chart-wrap'),
+    chart: document.getElementById('chart'),
+    tooltip: document.getElementById('tooltip'),
+    tableBody: document.getElementById('table-body'),
+  };
+
+  const DEFAULTS = { theta0: 45, omega0: 0, kp: 60, kd: 0, ticks: 120 };
+  const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  const M = { left: 64, right: 20 };
+
+  const nfVal = new Intl.NumberFormat('cs-CZ', { maximumSignificantDigits: 4 });
+  const nfSec = new Intl.NumberFormat('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const nfTime = new Intl.NumberFormat('cs-CZ', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const nfPct = new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 1 });
+
+  let lastResult = null;
+  let hoverTick = null;
+
+  function fmtNum(v) {
+    if (v === 0) return '0';
+    if (!Number.isFinite(v)) return '∞';
+    if (Math.abs(v) >= 1e6) return v.toExponential(2).replace('.', ',');
+    return nfVal.format(v);
+  }
+
+  function fmtTheta(v) {
+    if (v === 0) return '0°';
+    if (Math.abs(v) < 5e-4) return '≈ 0°';
+    return fmtNum(v) + '°';
+  }
+
+  function czTicks(n) {
+    const word = n === 1 ? 'tick' : (n >= 2 && n <= 4 ? 'ticky' : 'ticků');
+    return n + ' ' + word;
+  }
+
+  function tokens() {
+    const s = getComputedStyle(document.documentElement);
+    const get = (n) => s.getPropertyValue(n).trim();
+    return {
+      surface: get('--surface'), ink: get('--ink'), ink2: get('--ink-2'),
+      muted: get('--muted'), grid: get('--grid'), axis: get('--axis'),
+      theta: get('--series-theta'), omega: get('--series-omega'),
+    };
+  }
+
+  function numOr(input, fallback) {
+    const v = input.valueAsNumber;
+    if (Number.isFinite(v)) return v;
+    input.value = String(fallback);
+    return fallback;
+  }
+
+  function readInputs() {
+    const theta0 = numOr(el.theta0, DEFAULTS.theta0);
+    const omega0 = numOr(el.omega0, DEFAULTS.omega0);
+    const kp = numOr(el.kp, DEFAULTS.kp);
+    const kd = numOr(el.kd, DEFAULTS.kd);
+    let ticks = Math.round(numOr(el.ticks, DEFAULTS.ticks));
+    ticks = Math.min(2000, Math.max(1, ticks));
+    if (el.ticks.value !== String(ticks)) el.ticks.value = String(ticks);
+    return { theta0, omega0, kp, kd, ticks };
+  }
+
+  function syncCritical() {
+    const on = el.critical.checked;
+    el.kd.disabled = on;
+    if (on) {
+      const kp = el.kp.valueAsNumber;
+      el.kd.value = Number.isFinite(kp) ? criticalKd(kp).toFixed(2) : '';
+    }
+  }
+
+  function showWarning(msgs) {
+    if (msgs.length) {
+      el.warning.textContent = '⚠ ' + msgs.join(' ');
+      el.warning.hidden = false;
+    } else {
+      el.warning.hidden = true;
+    }
+  }
+
+  function updateTiles(m) {
+    el.tileSettle.textContent = m.settleTick === null
+      ? 'neustáleno'
+      : czTicks(m.settleTick) + ' (' + nfSec.format(m.settleSeconds) + ' s)';
+    el.tileOvershoot.textContent = m.overshootPct === null ? '—' : nfPct.format(m.overshootPct) + ' %';
+    el.tileFinal.textContent = fmtTheta(m.finalTheta);
+  }
+
+  function buildTable(theta, omega) {
+    const rows = [];
+    for (let i = 0; i < theta.length; i++) {
+      rows.push('<tr><td>' + i + '</td><td>' + nfTime.format(i * DT) + '</td><td>'
+        + fmtNum(theta[i]) + '</td><td>' + fmtNum(omega[i]) + '</td></tr>');
+    }
+    el.tableBody.innerHTML = rows.join('');
+  }
+
+  function niceStep(rough) {
+    const pow = 10 ** Math.floor(Math.log10(rough));
+    const frac = rough / pow;
+    return (frac < 1.5 ? 1 : frac < 3 ? 2 : frac < 7 ? 5 : 10) * pow;
+  }
+
+  function niceTicks(min, max, count) {
+    if (!(max > min)) return [min];
+    const step = niceStep((max - min) / Math.max(1, count));
+    const out = [];
+    const start = Math.ceil(min / step) * step;
+    for (let k = 0; ; k++) {
+      const v = start + k * step;
+      if (v > max + step * 1e-6) break;
+      out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+    }
+    return out;
+  }
+
+  function panelLayout(t) {
+    return [
+      { key: 'theta', title: 'Úhel θ [°]', unit: '°', color: t.theta, top: 34, height: 190 },
+      { key: 'omega', title: 'Úhlová rychlost ω [°/s]', unit: '°/s', color: t.omega, top: 276, height: 134 },
+    ];
+  }
+
+  function drawChart() {
+    const canvas = el.chart;
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+    if (W === 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const bw = Math.round(W * dpr);
+    const bh = Math.round(H * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!lastResult) return;
+
+    const t = tokens();
+    const data = { theta: lastResult.theta, omega: lastResult.omega };
+    const lastTick = lastResult.theta.length - 1;
+    const xMax = Math.max(1, lastTick);
+    const x0 = M.left;
+    const x1 = W - M.right;
+    const xs = (v) => x0 + (v / xMax) * (x1 - x0);
+    const crisp = (v) => Math.round(v) + 0.5;
+    const xTicks = niceTicks(0, xMax, 6).map(Math.round)
+      .filter((v, i, a) => v >= 0 && v <= xMax && a.indexOf(v) === i);
+
+    const panels = panelLayout(t);
+    for (const p of panels) {
+      const series = data[p.key];
+      let min = 0;
+      let max = 0;
+      for (const v of series) { if (v < min) min = v; if (v > max) max = v; }
+      if (min === 0 && max === 0) { min = -1; max = 1; }
+      const pad = (max - min) * 0.08;
+      min -= pad;
+      max += pad;
+      const ys = (v) => p.top + p.height - ((v - min) / (max - min)) * p.height;
+      p.ys = ys;
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = t.grid;
+      for (const xt of xTicks) {
+        ctx.beginPath();
+        ctx.moveTo(crisp(xs(xt)), p.top);
+        ctx.lineTo(crisp(xs(xt)), p.top + p.height);
+        ctx.stroke();
+      }
+      const yTicks = niceTicks(min, max, 4);
+      for (const yt of yTicks) {
+        if (yt === 0) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0, crisp(ys(yt)));
+        ctx.lineTo(x1, crisp(ys(yt)));
+        ctx.stroke();
+      }
+      if (min <= 0 && max >= 0) {
+        ctx.strokeStyle = t.axis;
+        ctx.beginPath();
+        ctx.moveTo(x0, crisp(ys(0)));
+        ctx.lineTo(x1, crisp(ys(0)));
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = t.muted;
+      ctx.font = '12px ' + FONT;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (const yt of yTicks) ctx.fillText(fmtNum(yt), x0 - 8, ys(yt));
+
+      ctx.fillStyle = p.color;
+      ctx.fillRect(x0, p.top - 21, 8, 8);
+      ctx.fillStyle = t.ink2;
+      ctx.font = '13px ' + FONT;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(p.title, x0 + 14, p.top - 13);
+
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < series.length; i++) {
+        const px = xs(i);
+        const py = ys(series[i]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      const ex = xs(lastTick);
+      const ey = ys(series[lastTick]);
+      ctx.beginPath();
+      ctx.arc(ex, ey, 4, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = t.surface;
+      ctx.stroke();
+
+      ctx.font = '12px ' + FONT;
+      ctx.fillStyle = t.ink;
+      ctx.textBaseline = 'middle';
+      const lbl = fmtNum(series[lastTick]) + p.unit;
+      const lw = ctx.measureText(lbl).width;
+      let ly = ey - 14;
+      if (ly < p.top + 8) ly = ey + 14;
+      ctx.textAlign = 'left';
+      if (ex + 8 + lw <= W - 4) ctx.fillText(lbl, ex + 8, ly);
+      else ctx.fillText(lbl, ex - lw - 10, ly);
+    }
+
+    const p2 = panels[1];
+    ctx.fillStyle = t.muted;
+    ctx.font = '12px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const labelY = p2.top + p2.height + 18;
+    for (const xt of xTicks) ctx.fillText(String(xt), xs(xt), labelY);
+    ctx.fillText('tick', (x0 + x1) / 2, labelY + 18);
+
+    if (hoverTick !== null && hoverTick <= lastTick) {
+      const hx = crisp(xs(hoverTick));
+      ctx.strokeStyle = t.axis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, panels[0].top);
+      ctx.lineTo(hx, p2.top + p2.height);
+      ctx.stroke();
+      for (const p of panels) {
+        const py = p.ys(data[p.key][hoverTick]);
+        ctx.beginPath();
+        ctx.arc(xs(hoverTick), py, 5, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = t.surface;
+        ctx.stroke();
+      }
+    }
+  }
+
+  function showTooltip(tick, pointerY) {
+    const { theta, omega } = lastResult;
+    el.tooltip.innerHTML =
+      '<div class="tt-head">Tick ' + tick + ' · ' + nfTime.format(tick * DT) + ' s</div>'
+      + '<div class="tt-row"><span class="swatch" style="background:var(--series-theta)"></span>θ<b>'
+      + fmtNum(theta[tick]) + '°</b></div>'
+      + '<div class="tt-row"><span class="swatch" style="background:var(--series-omega)"></span>ω<b>'
+      + fmtNum(omega[tick]) + '°/s</b></div>';
+    el.tooltip.hidden = false;
+    const lastTick = theta.length - 1;
+    const xMax = Math.max(1, lastTick);
+    const canvasX = M.left + (tick / xMax) * (el.chart.clientWidth - M.left - M.right);
+    const wrapX = el.chart.offsetLeft + canvasX;
+    const ttw = el.tooltip.offsetWidth;
+    let left = wrapX + 14;
+    if (left + ttw > el.chartWrap.clientWidth - 8) left = wrapX - ttw - 14;
+    const top = el.chart.offsetTop + Math.max(10, Math.min(el.chart.clientHeight - 100, pointerY + 12));
+    el.tooltip.style.left = left + 'px';
+    el.tooltip.style.top = top + 'px';
+  }
+
+  function runSimulation() {
+    const p = readInputs();
+    const kd = el.critical.checked ? criticalKd(p.kp) : p.kd;
+    const msgs = [];
+    if (!gainsStable(p.kp, kd)) {
+      msgs.push('Zvolené hodnoty porušují podmínku stability diskrétní simulace '
+        + '(Kp > 0, Kd·Δt < 2, Kp·Δt² + 2·Kd·Δt < 4) — simulace pravděpodobně diverguje.');
+    }
+    const res = simulate({ theta0: p.theta0, omega0: p.omega0, kp: p.kp, kd, ticks: p.ticks });
+    if (res.diverged) {
+      msgs.push('Simulace divergovala v ticku ' + res.divergedAtTick
+        + ' (hodnoty přesáhly 10⁶) — graf ukazuje průběh do tohoto okamžiku. Snižte Kp nebo Kd.');
+    }
+    showWarning(msgs);
+    lastResult = res;
+    hoverTick = null;
+    el.tooltip.hidden = true;
+    updateTiles(computeMetrics(res.theta, p.theta0));
+    buildTable(res.theta, res.omega);
+    drawChart();
+  }
+
+  el.form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runSimulation();
+  });
+  el.kp.addEventListener('input', syncCritical);
+  el.critical.addEventListener('change', syncCritical);
+
+  el.chart.addEventListener('pointermove', (e) => {
+    if (!lastResult) return;
+    const rect = el.chart.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const lastTick = lastResult.theta.length - 1;
+    const xMax = Math.max(1, lastTick);
+    const frac = (x - M.left) / (rect.width - M.left - M.right);
+    hoverTick = Math.max(0, Math.min(lastTick, Math.round(frac * xMax)));
+    drawChart();
+    showTooltip(hoverTick, e.clientY - rect.top);
+  });
+  el.chart.addEventListener('pointerleave', () => {
+    hoverTick = null;
+    el.tooltip.hidden = true;
+    drawChart();
+  });
+
+  new ResizeObserver(() => drawChart()).observe(el.chartWrap);
+  const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (darkMq.addEventListener) darkMq.addEventListener('change', () => drawChart());
+  new MutationObserver(() => drawChart())
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  syncCritical();
+  runSimulation();
+})();
+</script>
+</body>
+</html>
