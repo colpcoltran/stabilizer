@@ -82,7 +82,7 @@ const SDK = {src:'https://cdn.jsdelivr.net/npm/@anam-ai/js-sdk@4.31.0/dist/umd/a
   integrity:'sha384-vw8eWM16wbk+bzEfseIjlwY0JHezX1mKOrgAwDLFmMxIBY5PB0HUomHS7cIdUuDM'};
 const $ = id => document.getElementById(id), app = $('app');
 const AGENT = '97ccd84a-9c38-4496-9aaf-79cf99804f8a';   // Můj AI avatar v Anam
-let micStream = null, run = 0, client = null, ctx = null, taps = [], left = 0, tick = 0, lock = null, muted = false, hideT = 0, fake = 0;
+let micStream = null, slow = 0, run = 0, client = null, ctx = null, taps = [], left = 0, tick = 0, lock = null, muted = false, hideT = 0, fake = 0;
 
 const TEXT = {
   mic: ['Mikrofon nejde zapnout', 'Nevadí, klepni na Psát mu. Mikrofon k tomu není potřeba.'],
@@ -113,19 +113,20 @@ async function start(voice) {
   const my = ++run;
   $('me').textContent = $('ai').textContent = '';
   setMuted(false); $('form').hidden = voice; $('mute').hidden = !voice; app.dataset.mode = voice ? 'voice' : 'text'; view('connecting'); say('Připojuji…'); draw();
+  clearTimeout(slow); slow = setTimeout(() => { if (my === run && app.dataset.s === 'connecting') stop('net'); }, 25000 + (voice ? 20000 : 0));
   if (DEMO) return demo(my);
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume();
     // o mikrofon se žádá jen jednou, a jen když si člověk vybere mluvení
-    const mic = voice ? await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}).catch(() => { throw Error('MICROPHONE'); }) : null;
-    if (my !== run) return mic?.getTracks().forEach(t => t.stop());
+    const mic = voice ? await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}).catch(() => { throw Error('MICROPHONE'); }) : silence();
+    if (my !== run) return mic.getTracks().forEach(t => t.stop());
     micStream = mic;
     const [res] = await Promise.all([fetch('https://api.anam.ai/v1/auth/widget', {method:'POST',
       headers:{'content-type':'application/json'}, body:JSON.stringify({agentId:AGENT})}), loadSdk()]);
     const data = await res.json().catch(() => ({}));
     if (my !== run) return;
     if (!res.ok) throw Error({403:'setup', 404:'setup', 409:'setup', 429:'busy'}[res.status] || 'net');
-    const c = client = anam.createClient(data.sessionToken, {disableInputAudio: !voice}), E = anam.AnamEvent;
+    const c = client = anam.createClient(data.sessionToken), E = anam.AnamEvent;
     const on = (e, f) => c.addListener(e, (...a) => my === run && f(...a));
     on(E.MIC_PERMISSION_PENDING, () => say('Povol prosím mikrofon'));
     on(E.MIC_PERMISSION_GRANTED, () => say('Připojuji…'));
@@ -138,7 +139,8 @@ async function start(voice) {
     on(E.USER_SPEECH_ENDED, () => say('Přemýšlím'));
     on(E.TALK_STREAM_INTERRUPTED, () => say('Poslouchám'));
     on(E.CONNECTION_CLOSED, code => stop(/MICROPHONE/.test(code) ? 'mic' : /NORMAL|SERVER_CLOSED/.test(code) && app.dataset.s === 'live' ? 'done' : 'net'));
-    await c.streamToVideoElement('video', ...(mic ? [mic] : []));
+    $('video').onplaying = () => { if (my === run && app.dataset.s === 'connecting') { $('video').classList.add('on'); live(180); } };
+    await c.streamToVideoElement('video', mic);
     if (my !== run) return c.stopStreaming();
     $('video').play().catch(() => { if (my === run) $('sound').hidden = false; });
   } catch (e) {
@@ -159,7 +161,7 @@ function live(max) {
 }
 
 function stop(why) {
-  run++; clearInterval(tick); clearTimeout(hideT); fake = 0;
+  run++; clearTimeout(slow); clearInterval(tick); clearTimeout(hideT); fake = 0;
   const c = client; client = null; c?.stopStreaming().catch(() => {});
   micStream?.getTracks().forEach(t => t.stop()); micStream = null;
   taps = []; ctx?.close().catch(() => {}); ctx = null;
@@ -192,6 +194,11 @@ function listen(stream) {
     const a = ctx.createAnalyser(); a.fftSize = 256; a.smoothingTimeConstant = .8;
     ctx.createMediaStreamSource(stream).connect(a); taps.push({a, d:new Uint8Array(a.frequencyBinCount)});
   } catch (e) { console.warn(e); }
+}
+/* Při psaní posíláme ticho: bez zvuku by Anam hovor po chvíli ukončil a takhle se nikdo neptá na mikrofon */
+function silence() {
+  const out = ctx.createMediaStreamDestination(), src = ctx.createConstantSource(), g = ctx.createGain();
+  g.gain.value = 0; src.connect(g).connect(out); src.start(); return out.stream;
 }
 let raf = 0;
 function draw() {
